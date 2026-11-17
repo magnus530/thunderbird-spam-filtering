@@ -1,0 +1,4 @@
+node_modules/
+.env
+jev-log.jsonl
+test-emails/

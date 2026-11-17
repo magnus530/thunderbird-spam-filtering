@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Phishing Filter",
+  "description": "Sends new mail to the phishing API and moves phishing to Junk.",
+  "version": "1.0.0",
+  "browser_specific_settings": { "gecko": { "id": "phishing-filter@thunderbird-spam-filtering", "strict_min_version": "128.0" } },
+  "permissions": ["accountsRead", "messagesRead", "messagesUpdate", "messagesMove", "storage", "sensitiveDataUpload"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] },
+  "options_ui": { "page": "options.html" }
+}
