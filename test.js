@@ -80,6 +80,7 @@ async function aiFilter(raw) {
     }),
   });
   const data = await res.json();
+  if (!res.ok) throw new Error('OpenRouter: ' + (data.error ? data.error.message : 'HTTP ' + res.status));
   const answer = data.choices[0].message.content.toLowerCase();
   return { label: answer.includes('phishing') ? 'phishing' : 'legitimate', cost: data.usage.cost };
 }
@@ -88,8 +89,11 @@ const filters = { 'Jev (our API)': ourFilter, SpamAssassin: spamAssassin, 'AI fi
 
 // ---------- Run every email through every filter ----------
 
-console.log('| Filter | Accuracy | False positives | False negatives | Avg time (ms) | Cost per 1,000 emails ($) |');
-console.log('|---|---|---|---|---|---|');
+const table = [
+  '| Filter | Accuracy | False positives | False negatives | Errors | Avg time (ms) | Cost per 1,000 emails ($) |',
+  '|---|---|---|---|---|---|---|',
+];
+const details = ['filter,file,expected,got,time_ms,cost,error'];
 
 for (const name in filters) {
   let correct = 0, falsePositives = 0, falseNegatives = 0, errors = 0, totalTime = 0, totalCost = 0;
@@ -98,14 +102,17 @@ for (const name in filters) {
     const start = Date.now();
     try {
       const result = await filters[name](email.raw);
-      totalTime += Date.now() - start;
+      const time = Date.now() - start;
+      totalTime += time;
       totalCost += result.cost || 0;
       if (result.label === email.label) correct++;
       else if (result.label === 'phishing') falsePositives++;
       else falseNegatives++;
+      details.push(`${name},${email.file},${email.label},${result.label},${time},${result.cost ?? ''},`);
     } catch (err) {
       errors++;
       console.error(name + ' failed on ' + email.file + ': ' + err.message);
+      details.push(`${name},${email.file},${email.label},,,,"${err.message.replace(/"/g, "'")}"`);
     }
   }
 
@@ -113,5 +120,17 @@ for (const name in filters) {
   const accuracy = ((correct / emails.length) * 100).toFixed(1) + '%';
   const avgTime = done ? Math.round(totalTime / done) : '-';
   const costPer1000 = done ? ((totalCost / done) * 1000).toFixed(2) : '-';
-  console.log(`| ${name} | ${accuracy} | ${falsePositives} | ${falseNegatives} | ${avgTime} | ${costPer1000} |`);
+  const row = `| ${name} | ${accuracy} | ${falsePositives} | ${falseNegatives} | ${errors} | ${avgTime} | ${costPer1000} |`;
+  table.push(row);
+  console.log(name + ' done');
 }
+
+// ---------- Save the results ----------
+
+const stamp = new Date().toISOString().slice(0, 16).replace(':', '-');
+fs.mkdirSync('results', { recursive: true });
+fs.writeFileSync(`results/${stamp}-summary.md`, `Tested ${emails.length} emails on ${new Date().toString()}\n\n${table.join('\n')}\n`);
+fs.writeFileSync(`results/${stamp}-details.csv`, details.join('\n') + '\n');
+
+console.log('\n' + table.join('\n'));
+console.log(`\nSaved results/${stamp}-summary.md and results/${stamp}-details.csv`);
