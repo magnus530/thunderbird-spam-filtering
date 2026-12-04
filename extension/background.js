@@ -1,5 +1,3 @@
-// For every new email: ask the API if it's phishing. If yes, mark it as Junk and move it to the Junk folder.
-
 messenger.messages.onNewMailReceived.addListener(async (folder, messageList) => {
   for (const message of messageList.messages) {
     await checkMessage(message);
@@ -7,7 +5,6 @@ messenger.messages.onNewMailReceived.addListener(async (folder, messageList) => 
 });
 
 async function checkMessage(message) {
-  // Thunderbird's own junk filter already caught it: leave it alone
   if (message.junk) return;
 
   try {

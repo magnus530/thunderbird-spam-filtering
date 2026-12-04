@@ -1,8 +1,3 @@
-// Testing pipeline.
-// Put emails in test-emails/spam/ and test-emails/ham/, then run:
-//   node test.js          -> compare the filters and print a results table
-//   node test.js --send   -> also send every email to the test inbox first
-
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import nodemailer from 'nodemailer';
@@ -12,13 +7,10 @@ try { process.loadEnvFile(); } catch {}
 const API_URL = process.env.API_URL || 'http://localhost:8787';
 const AI_FILTER_MODEL = process.env.AI_FILTER_MODEL || 'anthropic/claude-haiku-5.5';
 
-// ---------- Load the labeled emails ----------
-
 const emails = [];
 for (const folder of ['spam', 'ham']) {
   for (const file of fs.readdirSync('test-emails/' + folder)) {
     let raw = fs.readFileSync('test-emails/' + folder + '/' + file, 'latin1');
-    // Enron files start with "Subject: ..." and have no other headers, so add some
     if (!raw.includes('From:')) {
       raw = raw.replace(/^Subject:.*\r?\n/, (subjectLine) => 'From: enron@example.com\n' + subjectLine + '\n');
     }
@@ -26,8 +18,6 @@ for (const folder of ['spam', 'ham']) {
   }
 }
 console.log('Loaded ' + emails.length + ' emails');
-
-// ---------- Send them to the test inbox ----------
 
 if (process.argv.includes('--send')) {
   const mailer = nodemailer.createTransport({
@@ -44,8 +34,6 @@ if (process.argv.includes('--send')) {
   }
 }
 
-// ---------- The three filters ----------
-
 async function ourFilter(raw) {
   const res = await fetch(API_URL + '/classify', {
     method: 'POST',
@@ -57,7 +45,6 @@ async function ourFilter(raw) {
 }
 
 async function spamAssassin(raw) {
-  // spamc -c exits with 1 for spam and 0 for ham
   try {
     execSync('spamc -c -x', { input: raw });
     return { label: 'legitimate', cost: 0 };
@@ -86,8 +73,6 @@ async function aiFilter(raw) {
 }
 
 const filters = { 'Jev (our API)': ourFilter, SpamAssassin: spamAssassin, 'AI filter': aiFilter };
-
-// ---------- Run every email through every filter ----------
 
 const table = [
   '| Filter | Accuracy | False positives | False negatives | Errors | Avg time (ms) | Cost per 1,000 emails ($) |',
@@ -124,8 +109,6 @@ for (const name in filters) {
   table.push(row);
   console.log(name + ' done');
 }
-
-// ---------- Save the results ----------
 
 const stamp = new Date().toISOString().slice(0, 16).replace(':', '-');
 fs.mkdirSync('results', { recursive: true });

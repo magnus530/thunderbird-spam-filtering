@@ -1,6 +1,3 @@
-// Phishing API server.
-// POST /classify with the raw email as the body. Returns { label: "phishing" | "legitimate" }.
-
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -19,8 +16,6 @@ const IPINFO_TOKEN = process.env.IPINFO_TOKEN;
 const SPAMHAUS_DQS_KEY = process.env.SPAMHAUS_DQS_KEY;
 const CLAMAV_HOST = process.env.CLAMAV_HOST || '127.0.0.1';
 const CLAMAV_PORT = process.env.CLAMAV_PORT || 3310;
-
-// ---------- ClamAV ----------
 
 function scanWithClamAV(fileBytes) {
   return new Promise((resolve) => {
@@ -41,12 +36,10 @@ function scanWithClamAV(fileBytes) {
       size.writeUInt32BE(fileBytes.length);
       socket.write(size);
       socket.write(fileBytes);
-      socket.write(Buffer.alloc(4)); // empty chunk = end of file
+      socket.write(Buffer.alloc(4));
     });
   });
 }
-
-// ---------- VirusTotal ----------
 
 async function checkVirusTotal(sha256) {
   if (!VIRUSTOTAL_API_KEY) return 'not configured';
@@ -62,8 +55,6 @@ async function checkVirusTotal(sha256) {
   }
 }
 
-// ---------- IPInfo ----------
-
 async function checkIPInfo(ip) {
   if (!IPINFO_TOKEN) return 'not configured';
   try {
@@ -74,10 +65,7 @@ async function checkIPInfo(ip) {
   }
 }
 
-// ---------- Spamhaus ----------
-
 async function checkSpamhaus(name, list) {
-  // list is "zen" for IPs or "dbl" for domains
   let zone = list + '.spamhaus.org';
   if (SPAMHAUS_DQS_KEY) zone = SPAMHAUS_DQS_KEY + '.' + list + '.dq.spamhaus.net';
   try {
@@ -88,8 +76,6 @@ async function checkSpamhaus(name, list) {
     return 'error: ' + err.message;
   }
 }
-
-// ---------- Jev System One ----------
 
 async function askJev(state) {
   const start = Date.now();
@@ -121,26 +107,26 @@ async function askJev(state) {
   const data = await res.json();
   const timeMs = Date.now() - start;
   const cost = data.usage ? data.usage.cost : null;
+  const label = data.answers && data.answers.label ? data.answers.label.choice : null;
 
-  // Log the cost and time of every Jev request
-  const logLine = JSON.stringify({ date: new Date().toISOString(), status: res.status, timeMs: timeMs, cost: cost });
+  const logLine = JSON.stringify({ date: new Date().toISOString(), subject: state.subject, label: label, status: res.status, timeMs: timeMs, cost: cost });
   console.log('Jev request:', logLine);
   fs.appendFileSync('jev-log.jsonl', logLine + '\n');
 
   if (!res.ok) throw new Error('Jev failed with HTTP ' + res.status);
-  return { label: data.answers.label.choice, timeMs: timeMs, cost: cost };
+  if (!label) {
+    console.log('Unexpected Jev answer:', JSON.stringify(data.answers));
+    throw new Error('Jev returned no label');
+  }
+  return { label: label, timeMs: timeMs, cost: cost };
 }
-
-// ---------- Classify an email ----------
 
 async function classifyEmail(rawEmail) {
   const email = await simpleParser(rawEmail);
 
-  // 1. Split the email into parts
   const headers = rawEmail.toString().split(/\r?\n\r?\n/)[0].slice(0, 20000);
   const body = (email.text || email.html || '').slice(0, 50000);
 
-  // 2. Scan attachments
   const attachments = [];
   for (const file of email.attachments) {
     const sha256 = crypto.createHash('sha256').update(file.content).digest('hex');
@@ -153,7 +139,6 @@ async function classifyEmail(rawEmail) {
     });
   }
 
-  // 3. Check sender IPs (from the Received headers)
   const receivedHeaders = email.headerLines.filter((h) => h.key === 'received').map((h) => h.line).join('\n');
   const ips = [...new Set(receivedHeaders.match(/\d+\.\d+\.\d+\.\d+/g) || [])].slice(0, 3);
   const senderIps = [];
@@ -162,7 +147,6 @@ async function classifyEmail(rawEmail) {
     senderIps.push({ ip: ip, ipinfo: await checkIPInfo(ip), spamhaus: await checkSpamhaus(reversedIp, 'zen') });
   }
 
-  // 4. Check link domains
   const urls = (email.text + ' ' + email.html).match(/https?:\/\/[^\s"'<>]+/g) || [];
   const domains = [...new Set(urls.map((url) => url.split('/')[2]))].slice(0, 10);
   const links = [];
@@ -170,12 +154,9 @@ async function classifyEmail(rawEmail) {
     links.push({ domain: domain, spamhaus: await checkSpamhaus(domain, 'dbl') });
   }
 
-  // 5. Ask Jev for the label
-  const jev = await askJev({ headers, body, attachments, senderIps, links });
+  const jev = await askJev({ subject: email.subject, headers, body, attachments, senderIps, links });
   return { label: jev.label, timeMs: jev.timeMs, cost: jev.cost };
 }
-
-// ---------- HTTP server ----------
 
 const server = http.createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/classify') {
